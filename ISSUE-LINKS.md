@@ -1,19 +1,18 @@
 # 提交记录与剩下的动作（v1.2.0）
 
-## 1. 模组更新（folium-compound）· 待提交
+## 1. 模组更新（folium-compound）· 已提交
 
-- 上一次：**#208**（v1.1.1，CI 格式检查通过，等维护者 `/sign`）
-- 本次：**v1.2.0**，要为它新开一个更新 issue（不要往 #208 里追加）
+- issue：<https://github.com/chthollyphile/folium-compound/issues/242>
+- 内容：模组 id `song-comments`、版本 `v1.2.0`、渠道 / 分类「保持不变」、确认项已勾选
+- CI（`submission-check.yml`）**格式检查已通过**：1.1.1 → 1.2.0，签名摘要 `sha256:f319796d…`，4 个文件（LICENSE / client.mjs / mod.json / preview.jpg）
+- 下一步：等维护者审查，通过后在本 issue 评论 `/sign 162449972f98`
+- 正文见 `UPDATE-BODY.md`（不进 URL：带 changes 的链接有一万四千多字符，浏览器和表单都会截断）
 
-### 步骤
+需要重开时用这个预填链接（只带 template / title / mod-id / ref）：
 
-1. 打开下面的链接（只带 template / title / mod-id / ref 四个字段）：
+https://github.com/chthollyphile/folium-compound/issues/new?template=mod-update.yml&title=%5B%E6%A8%A1%E7%BB%84%E6%9B%B4%E6%96%B0%5D%20%E6%AD%8C%E6%9B%B2%E8%AF%84%E8%AE%BA%20song-comments&mod-id=song-comments&ref=v1.2.0
 
-   https://github.com/chthollyphile/folium-compound/issues/new?template=mod-update.yml&title=%5B%E6%A8%A1%E7%BB%84%E6%9B%B4%E6%96%B0%5D%20%E6%AD%8C%E6%9B%B2%E8%AF%84%E8%AE%BA%20song-comments&mod-id=song-comments&ref=v1.2.0
-
-2. 表单里 **渠道 = 保持不变**、**分类 = 保持不变**。URL 里带参数时，没写进 URL 的下拉框会被清成「无」，所以这两项要手动选回来。
-3. 正文从 `UPDATE-BODY.md` 整段粘进「更新说明」框（不要用 URL 传，太长会被截断）。
-4. 勾上确认项，提交。标签 `mod-update` 由模板自动带上；没有这个标签 CI 不会跑。
+> 表单里 **渠道 = 保持不变**、**分类 = 保持不变** 要手动选：URL 带参数时，没写进 URL 的下拉框会被清成「无」。
 
 ## 2. 上游 feature request（folia-major）
 
