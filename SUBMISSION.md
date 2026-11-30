@@ -126,19 +126,22 @@ resolve "非正式主题曲" source=qq dtoId=121597355 neteaseId=- via=none
 
 ## 三、提交与剩下的步骤
 
-### 1. 模组更新（folium-compound）· 已提交 #208
+### 1. 模组更新（folium-compound）· 已提交 #242
 
-<https://github.com/chthollyphile/folium-compound/issues/208>
+<https://github.com/chthollyphile/folium-compound/issues/242>
 
-表单字段：模组 id `song-comments`、版本 `v1.1.1`、渠道「保持不变」、分类「保持不变」、确认项已勾。
-标签 `mod-update` 由模板自动带上，CI（`submission-check.yml`）会从登记的仓库取 tag、拉取那一个 commit，
-核对版本号必须比当前签名版本（1.0.2）高，并给出与 1.0.2 的对比链接。
-**不要重开提交 issue**；后续版本继续开新的更新 issue 即可。
+版本顺序：#208（v1.1.1）已签名收录 → #242（v1.2.0）等审。
+每次发新版都**新开一个更新 issue**，不要往旧 issue 里追加，也不要重开提交 issue。
+CI（`submission-check.yml`）会从登记的仓库取 tag、拉那一个 commit，核对版本号必须比当前签名版本高。
 
-### 2. 上游功能建议（folia-major，可选）
+### 2. 上游功能建议（folia-major）· 不提
 
-`playerPanelTabs` 支持 `icon` 字段。1.0.3 起本模组自己打了 CSS 补丁，这条主要是替 `song-info`、
-`lyric-ai-director` 两个有签名的模组要的。内容在 `FEATURE-REQUEST.md`。
+`playerPanelTabs` 缺 `icon` 字段这件事，1.0.3 起本模组已经用自己的 CSS 补丁绕过了，功能上不缺什么，
+不值得为「写法更干净」去推动上游改 API。草稿留在 `FEATURE-REQUEST.md`，出现以下情况再启用：
+
+- 想给页签换多色图标（现在的 mask 方案只能单色）；
+- 图标尺寸 / 留白跟宿主固定死的不一致，CSS 兜不住；
+- 宿主改掉了 `data-ponder-panel-tab-button` 这个属性，补丁失效。
 
 ---
 
