@@ -595,5 +595,143 @@ console.log('panel (no match: the source platform is named)');
     disposePanel();
 }
 
+// 宿主把「匹配歌词」的结果记在 KineticPlayerDB / metadata_cache；这里只模拟模组用到的几个调用。
+const fakeIndexedDB = (records) => ({
+    open: () => {
+        const request = {};
+        setTimeout(() => {
+            request.result = {
+                close() {},
+                transaction: () => ({
+                    objectStore: () => ({
+                        get: (key) => {
+                            const get = {};
+                            setTimeout(() => {
+                                get.result = records[key] ? { key, data: records[key] } : undefined;
+                                get.onsuccess();
+                            }, 0);
+                            return get;
+                        },
+                    }),
+                }),
+            };
+            request.onsuccess();
+        }, 0);
+        return request;
+    },
+});
+
+const romajiSong = {
+    id: 'follow-1',
+    title: 'Uchiagehanabi',
+    artist: 'DAOKO×米津玄師',
+    album: 'Uchiagehanabi - Single',
+    source: 'folium.mac-music-follow.music',
+    ref: 'song-d1',
+};
+const romajiKey = 'lyric_online:folium.mac-music-follow.music:follow-1_state';
+const lyricReply = (endpoint, params) => {
+    if (endpoint === 'song_detail') {
+        return { songs: [{ id: Number(params.ids), name: `歌曲${params.ids}`, ar: [{ name: 'Daoko' }, { name: '米津玄師' }] }] };
+    }
+    if (endpoint === 'search') {
+        const name = params.keywords.startsWith('打上花火') ? '打上花火' : 'Uchiagehanabi';
+        return { result: { songs: [{ id: name === '打上花火' ? 555 : 999, name, artists: [{ name: 'x' }] }] } };
+    }
+    return replyFor(endpoint);
+};
+const mountRomaji = async (records, { settings, omni, song = romajiSong } = {}) => {
+    global.indexedDB = fakeIndexedDB(records);
+    const built = makeHost({ getSong: () => song, settings, reply: lyricReply });
+    if (omni) built.host.omni = omni;
+    const module = await import(pathToFileURL(CLIENT).href);
+    module.default(built.host);
+    const hostElement = document.getElementById('panel-host');
+    hostElement.innerHTML = '';
+    const dispose = built.registrations.playerPanelTabs[0].mount(hostElement, { locale: 'zh-CN' });
+    await flush(80);
+    return {
+        ...built,
+        dispose,
+        count: (endpoint) => built.calls.filter((call) => call.endpoint === endpoint).length,
+        lastId: () => built.calls.filter((call) => call.endpoint === 'comment_hot').at(-1)?.params.id,
+        label: () => hostElement.querySelector('.sc-match').textContent,
+    };
+};
+
+console.log('panel (lyric selection: NetEase song picked in "match lyrics")');
+{
+    const records = { [romajiKey]: { matchedSongId: 101, matchedLyricsSource: 'netease' } };
+    const panel = await mountRomaji(records);
+    eq(panel.lastId(), '101', 'comments come from the song the lyrics were taken from');
+    eq(panel.count('search'), 0, 'no title search needed');
+    ok(/按所选歌词匹配到《歌曲101》 - Daoko \/ 米津玄師/.test(panel.label()), 'labelled with the name of the picked song', panel.label());
+
+    records[romajiKey] = { matchedSongId: '202', matchedLyricsSource: 'netease' };
+    panel.listeners.get('lyrics.loaded')?.();
+    await flush(80);
+    eq(panel.lastId(), '202', 'picking other lyrics switches the comments');
+
+    const before = panel.calls.length;
+    panel.listeners.get('lyrics.loaded')?.();
+    await flush(80);
+    eq(panel.calls.length, before, 'reloading the same lyrics asks for nothing');
+    panel.dispose();
+    ok(!panel.listeners.has('lyrics.loaded'), 'dispose drops the lyrics listener');
+}
+
+console.log('panel (lyric selection: AMLLDB and other platforms)');
+{
+    const amll = await mountRomaji({
+        [romajiKey]: { matchedSongId: '303', matchedLyricsSource: 'amll', matchedLyricsProviderPlatform: 'ncm' },
+    });
+    eq(amll.lastId(), '303', 'an AMLLDB pick filed under NetEase is used directly');
+    amll.dispose();
+
+    const asked = [];
+    const qq = await mountRomaji(
+        { [romajiKey]: { matchedSongId: '404', matchedLyricsSource: 'qq' } },
+        {
+            omni: {
+                resolveSongs: async (keys) => {
+                    asked.push(...keys);
+                    return [{ status: 'found', song: { id: '404', title: '打上花火', artist: 'Daoko / 米津玄師', source: 'qq' } }];
+                },
+            },
+        }
+    );
+    eq(JSON.stringify(asked), '[{"source":"qq","id":"404"}]', 'asks the host for the name of the QQ song');
+    eq(qq.lastId(), '555', 'searches NetEase with the picked name, never with the QQ id');
+    ok(/按所选歌词匹配到《打上花火》/.test(qq.label()), 'labelled as matched by lyrics');
+    qq.dispose();
+}
+
+console.log('panel (lyric selection: fallbacks)');
+{
+    const none = await mountRomaji({});
+    eq(none.lastId(), '999', 'no record: searches by title as before');
+    ok(/按歌名匹配到《Uchiagehanabi》/.test(none.label()), 'labelled as matched by title');
+    none.dispose();
+
+    const unresolved = await mountRomaji({ [romajiKey]: { matchedSongId: '404', matchedLyricsSource: 'qq' } });
+    eq(unresolved.lastId(), '999', 'host cannot name the picked song: searches by title');
+    unresolved.dispose();
+
+    const off = await mountRomaji(
+        { [romajiKey]: { matchedSongId: '101', matchedLyricsSource: 'netease' } },
+        { settings: { matchBySearch: false } }
+    );
+    eq(off.calls.length, 0, 'matching switched off: nothing is requested');
+    off.dispose();
+
+    const direct = await mountRomaji(
+        { 'lyric_online:netease:1901371647_state': { matchedSongId: '101', matchedLyricsSource: 'netease' } },
+        { song: neteaseSong }
+    );
+    eq(direct.lastId(), '1901371647', 'a NetEase track keeps its own comments');
+    direct.dispose();
+    delete global.indexedDB;
+}
+
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

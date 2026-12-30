@@ -11,6 +11,7 @@
 //   comment_hot     热门评论
 //   comment_music   全部评论（分页）
 //   search          非网易云曲目按歌名 + 歌手匹配一次
+//   song_detail     取「匹配歌词」选中的那首网易云歌曲的歌名，用于面板顶部显示
 // 只读：本模组不点赞、不发表评论、不修改任何账号数据。
 
 const ICON =
@@ -317,6 +318,100 @@ export default function activate(folium) {
       if (/^\d+$/.test(id)) return id;
     }
     return null;
+  };
+
+  /* ---- 「匹配歌词」选中的歌曲 ----
+     非网易云曲目的歌名可能是罗马音 / 译名（Uchiagehanabi ↔ 打ち上げ花火），直接拿去搜会搜到
+     同名的翻弹。而宿主匹配歌词时（自动或用户手选）已经认准了一首歌，记在自己的 IndexedDB 里：
+       KineticPlayerDB / metadata_cache / `lyric_online:<source>:<id>_state`
+       → data.matchedLyricsSource + data.matchedSongId
+     公开 API 没有这个字段，所以这里只读地查一次。库、表、记录任何一个对不上都返回 null，
+     退回按当前歌名检索，不影响原有功能。本地文件 / Navidrome 的记录在别处，不在此列。 */
+  const LYRIC_DB = 'KineticPlayerDB';
+  const LYRIC_STORE = 'metadata_cache';
+  const LYRIC_DB_TIMEOUT = 1500;
+  const AMLL_PLATFORM = { ncm: 'netease', qq: 'qq' };
+
+  const readLyricState = (key) =>
+    new Promise((resolve) => {
+      let db = null;
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        // 用完就关：连接留着会挡住宿主升级数据库。
+        db?.close();
+        resolve(value ?? null);
+      };
+      const timer = setTimeout(() => finish(null), LYRIC_DB_TIMEOUT);
+      try {
+        const open = indexedDB.open(LYRIC_DB);
+        // 走到这里说明库还不存在：撤销，别替宿主建一个空库。
+        open.onupgradeneeded = () => open.transaction.abort();
+        open.onerror = () => finish(null);
+        open.onsuccess = () => {
+          db = open.result;
+          if (settled) {
+            db.close();
+            return;
+          }
+          try {
+            const request = db.transaction(LYRIC_STORE, 'readonly').objectStore(LYRIC_STORE).get(key);
+            request.onsuccess = () => finish(request.result?.data);
+            request.onerror = () => finish(null);
+          } catch (_) {
+            finish(null);
+          }
+        };
+      } catch (_) {
+        finish(null);
+      }
+    });
+
+  // → { source, id } | null
+  const lyricPickOf = async (song) => {
+    const source = songSourceOf(song);
+    const id = song?.sourceRef?.mediaId ?? song?.id;
+    if (!source || id === undefined || id === null || id === '') return null;
+    const state = await readLyricState(`lyric_online:${source}:${id}_state`);
+    const matchedId = String(state?.matchedSongId ?? '');
+    const from = String(state?.matchedLyricsSource || '');
+    if (!matchedId || !from) return null;
+    // AMLLDB 只是歌词库，歌曲 id 属于它标注的平台。
+    const platform = from === 'amll' ? AMLL_PLATFORM[state.matchedLyricsProviderPlatform] : from;
+    return platform ? { source: platform, id: matchedId } : null;
+  };
+
+  const lyricPickKey = (pick) => (pick ? `${pick.source}:${pick.id}` : '');
+
+  // 歌词选的就是网易云的歌：id 直接可用，歌名只用于显示，取不到就算了。
+  const neteaseSongById = async (id, signal) => {
+    try {
+      const body = await rawRequest('song_detail', { ids: id }, signal);
+      const song = Array.isArray(body?.songs) ? body.songs[0] : null;
+      return {
+        id,
+        title: String(song?.name || ''),
+        artist: (Array.isArray(song?.ar) ? song.ar : Array.isArray(song?.artists) ? song.artists : [])
+          .map((entry) => entry?.name)
+          .filter(Boolean)
+          .join(' / '),
+      };
+    } catch (error) {
+      if (String(error?.code || '') === 'aborted') throw error;
+      return { id, title: '', artist: '' };
+    }
+  };
+
+  // 歌词选的是别的平台的歌：问宿主要那首歌的歌名，再拿去网易云检索。
+  const pickedSongInfo = async (pick) => {
+    try {
+      const [answer] = await folium.omni.resolveSongs([pick]);
+      return answer?.status === 'found' ? answer.song : null;
+    } catch (_) {
+      return null;
+    }
   };
 
   const searchOnce = async (title, artist, signal) => {
@@ -678,7 +773,8 @@ ${TAB_SEL}:has(> svg)::before{
           song: null,
           songSource: '', // 'netease' | 'qq' | 'local' …（0.8.0 的 source 字段）
           id: null,
-          source: null, // 'exact' | 'search'
+          source: null, // 'exact' | 'lyrics' | 'search'
+          lyricPick: '', // 上次解析时「匹配歌词」选中的歌曲，变了就重新解析
           match: null,
           tab: 'hot',
           total: 0,
@@ -859,13 +955,16 @@ ${TAB_SEL}:has(> svg)::before{
             return;
           }
           const matched = view.match;
-          matchRow.classList.add('is-warn');
+          const byLyrics = view.source === 'lyrics';
+          const name = matched?.title
+            ? `《${matched.title}》${matched.artist ? ' - ' + matched.artist : ''}`
+            : t('网易云歌曲', 'a NetEase track');
+          matchRow.classList.toggle('is-warn', !byLyrics);
           matchRow.innerHTML =
             `<span>${esc(
-              t(
-                `按歌名匹配到《${matched?.title || ''}》${matched?.artist ? ' - ' + matched.artist : ''}`,
-                `Matched 《${matched?.title || ''}》${matched?.artist ? ' - ' + matched.artist : ''}`
-              )
+              byLyrics
+                ? t(`按所选歌词匹配到${name}`, `Matched by the selected lyrics: ${name}`)
+                : t(`按歌名匹配到${name}`, `Matched ${name}`)
             )}</span>` +
             `<button type="button" class="sc-match-btn" data-act="rematch">${esc(t('重新匹配', 'Match again'))}</button>`;
         };
@@ -941,6 +1040,17 @@ ${TAB_SEL}:has(> svg)::before{
           if (!settings.matchBySearch) return { id: null, source: null, match: null };
           const title = String(song?.title || '').trim();
           const artist = songArtistOf(song);
+          const pick = await lyricPickOf(song);
+          if (signal?.aborted) return { id: null, source: null, match: null };
+          view.lyricPick = lyricPickKey(pick);
+          if (pick?.source === 'netease' && /^\d+$/.test(pick.id)) {
+            return { id: pick.id, source: 'lyrics', match: await neteaseSongById(pick.id, signal) };
+          }
+          const picked = pick ? await pickedSongInfo(pick) : null;
+          if (picked?.title) {
+            const byPick = await searchOnce(picked.title, songArtistOf(picked), signal);
+            if (byPick) return { id: byPick.id, source: 'lyrics', match: byPick };
+          }
           if (!title) return { id: null, source: null, match: null };
           const found = await searchOnce(title, artist, signal);
           if (!found) return { id: null, source: null, match: null };
@@ -1061,6 +1171,7 @@ ${TAB_SEL}:has(> svg)::before{
           view.id = null;
           view.source = null;
           view.match = null;
+          view.lyricPick = '';
           view.total = 0;
           view.expanded.clear();
           return true;
@@ -1113,7 +1224,30 @@ ${TAB_SEL}:has(> svg)::before{
           void load(true);
         };
 
+        // 歌词换了（自动匹配刚完成，或用户在「匹配歌词」里另选了一首）→ 评论跟着换。
+        const onLyricsLoaded = async () => {
+          if (disposed) return;
+          if (syncSong()) {
+            void load(true);
+            return;
+          }
+          const song = currentSong();
+          if (!song || rawIdOf(song) || !readSettings().matchBySearch) return;
+          const songKey = view.songKey;
+          const pick = lyricPickKey(await lyricPickOf(song));
+          if (disposed || songKey !== view.songKey || pick === view.lyricPick) return;
+          view.expanded.clear();
+          void load(true);
+        };
+
         root.addEventListener('click', onRootClick);
+
+        let offLyricsLoaded = () => {};
+        try {
+          offLyricsLoaded = folium.events?.on?.('lyrics.loaded', onLyricsLoaded) || (() => {});
+        } catch (error) {
+          warn(`lyrics.loaded subscribe failed: ${String(error?.message || error)}`);
+        }
 
         let offSongChanged = () => {};
         try {
@@ -1156,6 +1290,9 @@ ${TAB_SEL}:has(> svg)::before{
           window.removeEventListener('resize', onResize);
           try {
             offSongChanged();
+          } catch (_) {}
+          try {
+            offLyricsLoaded();
           } catch (_) {}
           root.removeEventListener('click', onRootClick);
           root.remove();
